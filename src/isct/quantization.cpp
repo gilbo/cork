@@ -24,11 +24,21 @@
 // |    along with Cork.  If not, see <http://www.gnu.org/licenses/>.
 // +-------------------------------------------------------------------------
 #include "quantization.h"
+#include "prelude.h"
+
+// Called from the Triangle library (compiled with -fexceptions) instead of
+// exit() when it hits an internal error.
+extern "C" void cork_triangle_exit(int status)
+{
+    throw CorkRobustnessError("Triangle library failed with status " +
+                              std::to_string(status));
+}
 
 namespace Quantization {
 
 double MAGNIFY = 1.0;
 double RESHRINK = 1.0;
+int PERTURB_LEVEL = 0;
 
 } // end namespace Quantization
 

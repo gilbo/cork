@@ -25,6 +25,8 @@
 // +-------------------------------------------------------------------------
 #include "files.h"
 
+#include <limits>
+
 #include <iostream>
 #include <fstream>
 using std::ifstream;
@@ -84,6 +86,8 @@ int writeOFF(string filename, FileMesh *data)
     ofstream out;
     out.open(filename.c_str());
     if(!out) return 1;
+    // write enough digits to round-trip doubles exactly
+    out.precision(std::numeric_limits<double>::max_digits10);
     
     // "OFF"
     out << "OFF" << endl;

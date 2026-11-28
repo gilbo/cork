@@ -1407,6 +1407,10 @@ REAL area;                                      /* The area of the triangle. */
 /**                                                                         **/
 /**                                                                         **/
 
+#ifdef CORK_TRIEXIT_HOOK
+void cork_triangle_exit(int status);
+#endif
+
 #ifdef ANSI_DECLARATORS
 void triexit(int status)
 #else /* not ANSI_DECLARATORS */
@@ -1415,6 +1419,12 @@ int status;
 #endif /* not ANSI_DECLARATORS */
 
 {
+#ifdef CORK_TRIEXIT_HOOK
+  /* Cork: report the failure to C++, which throws and retries the
+     operation with a different perturbation instead of killing the
+     process.  Never returns. */
+  cork_triangle_exit(status);
+#endif
   exit(status);
 }
 

@@ -626,6 +626,7 @@ public:
             maxMag = std::max(maxMag, max(abs(v.pos)));
         }
         Quantization::callibrate(maxMag);
+        max_magnitude = maxMag;
         
         // and use vertex auxiliary data to store quantized vertex coordinates
         uint N = TopoCache::mesh->verts.size();
@@ -643,6 +644,7 @@ public:
             v->data = &(quantized_coords[write]);
             write++;
         });
+        original_coords = quantized_coords;
     }
     
     virtual ~IsctProblem() {}
@@ -813,7 +815,8 @@ private:
     // routine returns false, indicating that the computation aborted.
     bool tryToFindIntersections();
     // In that case, we can perturb the positions of points
-    void perturbPositions();
+    void perturbPositions(double epsilon);
+    double perturbationSize(int step) const;
     // in order to give things another try, discard partial work
     void reset();
 public:
@@ -833,6 +836,8 @@ protected: // DATA
     IterPool<GenericTriType>    gtpool;
 private:
     std::vector<Vec3d>          quantized_coords;
+    std::vector<Vec3d>          original_coords;
+    double                      max_magnitude = 0.0;
 private:
     inline void for_edge_tri(std::function<bool(Eptr e, Tptr t)>);
     inline void bvh_edge_tri(std::function<bool(Eptr e, Tptr t)>);
@@ -1012,15 +1017,31 @@ bool Mesh<VertData,TriData>::IsctProblem::tryToFindIntersections()
 }
 
 template<class VertData, class TriData>
-void Mesh<VertData,TriData>::IsctProblem::perturbPositions()
+void Mesh<VertData,TriData>::IsctProblem::perturbPositions(double epsilon)
 {
-    const double EPSILON = 1.0e-5; // perturbation epsilon
+    // The perturbation only serves to break exact degeneracies (coplanar
+    // faces, edges passing exactly through vertices, ...).  The predicates
+    // are exact on the quantization grid, so the perturbation is measured
+    // in grid cells (i.e. relative to the size of the input) rather than
+    // as a fixed absolute distance.  Always restart from the unperturbed
+    // coordinates so that retries do not accumulate.
+    quantized_coords = original_coords;
     for(Vec3d &coord : quantized_coords) {
-        Vec3d perturbation(Quantization::quantize(drand(-EPSILON, EPSILON)),
-                           Quantization::quantize(drand(-EPSILON, EPSILON)),
-                           Quantization::quantize(drand(-EPSILON, EPSILON)));
+        Vec3d perturbation(Quantization::quantize(drand(-epsilon, epsilon)),
+                           Quantization::quantize(drand(-epsilon, epsilon)),
+                           Quantization::quantize(drand(-epsilon, epsilon)));
         coord += perturbation;
     }
+}
+
+template<class VertData, class TriData>
+double Mesh<VertData,TriData>::IsctProblem::perturbationSize(int step) const
+{
+    // step 0 -> no perturbation; afterwards grow by 4x per step,
+    // starting at 64 grid cells, capped at 0.1% of the model extent.
+    if(step <= 0) return 0.0;
+    double eps = Quantization::RESHRINK * 64.0 * std::pow(4.0, step - 1);
+    return std::min(eps, std::max(max_magnitude, 1e-300) * 1.0e-3);
 }
 
 template<class VertData, class TriData>
@@ -1048,20 +1069,36 @@ void Mesh<VertData,TriData>::IsctProblem::reset()
 template<class VertData, class TriData>
 void Mesh<VertData,TriData>::IsctProblem::findIntersections()
 {
-    int nTrys = 5;
-    perturbPositions(); // always perturb for safety...
-    while(nTrys > 0) {
-        if(!tryToFindIntersections()) {
-            reset();
-            perturbPositions();
-            nTrys--;
-        } else {
+    // First try the exact (unperturbed) input.  Only perturb if a
+    // degeneracy was detected; this keeps results in general position exact.
+    // When the Boolean driver retries after a later failure
+    // (PERTURB_LEVEL > 0) start directly with larger perturbations.
+    const int TRIES = 4;
+    int step = 2 * Quantization::PERTURB_LEVEL;
+    bool ok = false;
+    for(int t = 0; t < TRIES; t++, step++) {
+        if(step > 0)
+            perturbPositions(perturbationSize(step));
+        if(tryToFindIntersections()) {
+            ok = true;
             break;
         }
+        reset();
     }
-    if(nTrys <= 0) {
-        CORK_ERROR("Ran out of tries to perturb the mesh");
-        exit(1);
+    if(!ok)
+        throw CorkRobustnessError("Ran out of tries to perturb the mesh");
+    if(std::getenv("CORK_VERBOSE"))
+        std::cerr << "cork: intersections found with perturbation step "
+                  << step << " (epsilon " << perturbationSize(step)
+                  << ")" << std::endl;
+    // If we had to perturb, the combinatorics of the intersection were
+    // computed for the perturbed positions.  Move the original vertices
+    // there too, so that geometry and topology stay consistent (otherwise
+    // e.g. the inside/outside ray casts later on can contradict them).
+    if(step > 0) {
+        TopoCache::verts.for_each([&](Vptr v) {
+            TopoCache::mesh->verts[v->ref].pos = vPos(v);
+        });
     }
     
     // ok all points put together,
@@ -1076,27 +1113,31 @@ void Mesh<VertData,TriData>::IsctProblem::findIntersections()
 template<class VertData, class TriData>
 bool Mesh<VertData,TriData>::IsctProblem::hasIntersections()
 {
-    bool foundIsct = false;
-    Empty3d::degeneracy_count = 0;
-    // Find some edge-triangle intersection point...
-    bvh_edge_tri([&](Eptr eisct, Tptr tisct)->bool{
-      if(checkIsct(eisct,tisct)) {
-        foundIsct = true;
-        return false; // break;
-      }
-      if(Empty3d::degeneracy_count > 0) {
-        return false; // break;
-      }
-      return true; // continue
-    });
-    
-    if(Empty3d::degeneracy_count > 0 || foundIsct) {
-        std::cout << "This self-intersection might be spurious. "
-                     "Degeneracies were detected." << std::endl;
-        return true;
-    } else {
-        return false;
+    // Exact degeneracies (e.g. coplanar neighbouring triangles) make the
+    // answer ambiguous; resolve them with progressively larger perturbations
+    // like findIntersections() does.
+    for(int step = 0; step < 4; step++) {
+        if(step > 0)
+            perturbPositions(perturbationSize(step));
+        bool foundIsct = false;
+        Empty3d::degeneracy_count = 0;
+        // Find some edge-triangle intersection point...
+        bvh_edge_tri([&](Eptr eisct, Tptr tisct)->bool{
+          if(checkIsct(eisct,tisct)) {
+            foundIsct = true;
+            return false; // break;
+          }
+          if(Empty3d::degeneracy_count > 0) {
+            return false; // break;
+          }
+          return true; // continue
+        });
+        if(Empty3d::degeneracy_count == 0)
+            return foundIsct;
     }
+    std::cout << "This self-intersection might be spurious. "
+                 "Degeneracies were detected." << std::endl;
+    return true;
 }
 
 

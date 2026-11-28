@@ -30,6 +30,9 @@
 #include <ctime>
 #include <algorithm>
 #include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
 
 #ifndef uint
 typedef unsigned int uint;
@@ -45,16 +48,22 @@ typedef unsigned char byte;
 // error log -- silent; will not stop program
 std::ostream &err();
 
+// Thrown when an internal consistency check fails.  Boolean operations
+// catch this and retry with a (different) perturbation of the input.
+struct CorkRobustnessError : public std::runtime_error {
+    explicit CorkRobustnessError(const std::string &msg)
+        : std::runtime_error(msg) {}
+};
+
 #ifndef ENSURE
 #define ENSURE(STATEMENT) { \
     if(!(STATEMENT)) { \
-        std::cerr << "ENSURE FAILED at " \
-                  << __FILE__ << ", line #" << __LINE__ << ":\n" \
-                  << "    " << #STATEMENT << std::endl; \
-        err()     << "ENSURE FAILED at " \
-                  << __FILE__ << ", line #" << __LINE__ << ":\n" \
-                  << "    " << #STATEMENT << std::endl; \
-        exit(1); \
+        std::ostringstream ensure_msg__; \
+        ensure_msg__ << "ENSURE FAILED at " \
+                  << __FILE__ << ", line #" << __LINE__ << ": " \
+                  << #STATEMENT; \
+        err() << ensure_msg__.str() << std::endl; \
+        throw CorkRobustnessError(ensure_msg__.str()); \
     } \
 }
 #endif // ENSURE
@@ -146,8 +155,10 @@ private:
 // to be made more deterministic for replays...
 
 inline void initRand() {
-    // currently none!  Should seed using clock
-    srand(uint(time(0)));
+    // CORK_SEED=<n> makes runs reproducible (useful for debugging)
+    const char *seed = std::getenv("CORK_SEED");
+    if(seed) srand(uint(std::strtoul(seed, nullptr, 10)));
+    else     srand(uint(time(0)));
 }
 
 inline double drand(double min, double max) {

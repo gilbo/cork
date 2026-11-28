@@ -34,14 +34,18 @@ static const int BITS = 30;
 // MAGNIFY * RESHRINK == 1
 extern double MAGNIFY;
 extern double RESHRINK;
+// Retry counter set by the Boolean driver.  0 means "try the exact input
+// first"; higher values force progressively larger perturbations.
+extern int PERTURB_LEVEL;
+// round to the nearest grid point (truncation would double the error)
 inline int quantize2int(double number) {
-    return int(number * MAGNIFY);
+    return int(std::nearbyint(number * MAGNIFY));
 }
 inline double quantizedInt2double(int number) {
     return RESHRINK * double(number);
 }
 inline double quantize(double number) {
-    return RESHRINK * double(int(number * MAGNIFY));
+    return RESHRINK * double(quantize2int(number));
 }
 
 // given the specified number of bits,

@@ -17,3 +17,7 @@ win/wincork/*.opensdf
 # in case you're on mac
 .DS_Store
 
+deps/
+debug/
+samples/downloaded/
+__pycache__/

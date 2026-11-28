@@ -41,6 +41,7 @@ using std::string;
 using std::ostream;
 
 #include "cork.h"
+#include <stdexcept>
 
 
 void file2corktrimesh(
@@ -50,7 +51,7 @@ void file2corktrimesh(
     out->n_triangles = in.triangles.size();
     
     out->triangles = new uint[(out->n_triangles) * 3];
-    out->vertices  = new float[(out->n_vertices) * 3];
+    out->vertices  = new double[(out->n_vertices) * 3];
     
     for(uint i=0; i<out->n_triangles; i++) {
         (out->triangles)[3*i+0] = in.triangles[i].a;
@@ -186,7 +187,7 @@ void CmdList::runCommands(std::vector<string>::iterator &arg_it,
         arg_cmd = arg_cmd.substr(1);
         arg_it++;
         
-        bool found = true;
+        bool found = false;
         for(auto &cmd : commands) {
             if(arg_cmd == cmd.name) {
                 cmd.body(arg_it, end_it);
@@ -307,7 +308,12 @@ int main(int argc, char *argv[])
     genericBinaryOp(resolveIntersections));
     
     
-    cmds.runCommands(arg_it, args.end());
+    try {
+        cmds.runCommands(arg_it, args.end());
+    } catch(std::exception &e) {
+        cerr << "cork failed: " << e.what() << endl;
+        return 1;
+    }
     
     return 0;
 }

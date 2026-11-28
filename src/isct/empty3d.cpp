@@ -117,6 +117,24 @@ void toVec3d(Vec3d &out, const GmpExt4_1 &in)
 //    }
 //}
 
+// exact orientation of point d relative to the plane through a, b, c
+// (sign of det[b-a, c-a, d-a]) on the quantization grid
+static int orient3dExact(const Vec3d &a, const Vec3d &b,
+                         const Vec3d &c, const Vec3d &d)
+{
+    mpz_class m[3][3];
+    for(uint k=0; k<3; k++) {
+        mpz_class ak = Quantization::quantize2int(a[k]);
+        m[0][k] = mpz_class(Quantization::quantize2int(b[k])) - ak;
+        m[1][k] = mpz_class(Quantization::quantize2int(c[k])) - ak;
+        m[2][k] = mpz_class(Quantization::quantize2int(d[k])) - ak;
+    }
+    mpz_class det = m[0][0] * (m[1][1]*m[2][2] - m[1][2]*m[2][1])
+                  - m[0][1] * (m[1][0]*m[2][2] - m[1][2]*m[2][0])
+                  + m[0][2] * (m[1][0]*m[2][1] - m[1][1]*m[2][0]);
+    return sgn(det);
+}
+
 const static double EPS                 = DBL_EPSILON;
 const static double EPS2                = EPS * EPS;
 
@@ -315,6 +333,14 @@ bool exactFallback(const TriEdgeIn &input)
     if(e3sign < 0) {
         neg(pisct, pisct);
     } else if(e3sign == 0) {
+        // The edge's line does not cross the triangle's plane in a single
+        // point.  If the edge is merely parallel to the plane, the
+        // intersection is simply empty; only a coplanar edge is a real
+        // degeneracy.
+        const Vec3d *tp_ = input.tri.p;
+        if(orient3dExact(tp_[0], tp_[1], tp_[2], input.edge.p[0]) != 0 ||
+           orient3dExact(tp_[0], tp_[1], tp_[2], input.edge.p[1]) != 0)
+            return true;
         degeneracy_count++;
         return true;
     }

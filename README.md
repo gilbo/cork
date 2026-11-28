@@ -38,7 +38,26 @@ To build the project, type
 
     make
 
-that's it.
+that's it.  The default compiler is now GCC (`g++`); override with
+`make CXX=clang++ CC=clang`.  If the GMP headers are not installed and you
+cannot run `sudo apt install libgmp-dev`, run `scripts/fetch_gmp.sh`
+(Debian/Ubuntu): it extracts GMP into `deps/` without root and the
+Makefile links it statically.
+
+Tests
+----
+
+    make test
+
+generates spheres, boxes and random convex polyhedra (plus the meshes in
+`samples/downloaded/` when present; fetch them with `scripts/fetch_samples.sh`), runs all four Boolean operations and
+checks that each result is closed and consistently oriented and that its
+volume matches an exact reference (convex cases) or the volume identities
+|A|+|B| = |A u B| + |A n B| etc. (non-convex cases).  Requires python3 with
+numpy, scipy and trimesh.
+
+Set `CORK_VERBOSE=1` to see when Cork had to perturb the input to resolve
+degeneracies, and `CORK_SEED=<n>` to make such runs reproducible.
 
 
 If the build system is unable to find your GMP installation, please edit the paths in file makeConstants.  In general, the project uses a basic makefile.  In the event that you have to do something more complicated to get the library to compile, or if you are unable to get it to compile, please e-mail me or open an issue on GitHub.  Doing so is much more effective than cursing at your computer, and will save other users trouble in the future.

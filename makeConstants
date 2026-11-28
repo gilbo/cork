@@ -1,3 +1,13 @@
-
-GMP_INC_DIR = /usr/local/Cellar/gmp/5.0.2/include
-GMP_LIB_DIR = /usr/local/Cellar/gmp/5.0.2/lib
+# GMP location. Prefer a system install (libgmp-dev); fall back to the
+# locally extracted copy in deps/root (see scripts/fetch_gmp.sh).
+ifneq ($(wildcard /usr/include/gmpxx.h),)
+  GMP_INC_DIR ?= /usr/include
+  GMP_LIB_DIR ?= /usr/lib/x86_64-linux-gnu
+else ifneq ($(wildcard deps/root/usr/include/gmpxx.h),)
+  GMP_INC_DIR ?= deps/root/usr/include -I deps/root/usr/include/x86_64-linux-gnu
+  GMP_LIB_DIR ?= deps/root/usr/lib/x86_64-linux-gnu
+  GMP_STATIC  := 1
+else
+  GMP_INC_DIR ?= /usr/local/include
+  GMP_LIB_DIR ?= /usr/local/lib
+endif

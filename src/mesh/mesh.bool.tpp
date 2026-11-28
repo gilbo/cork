@@ -70,6 +70,34 @@ private: // methods
         });
     }
     
+    // Each operand is a closed, oriented surface, so after resolving the
+    // intersections every edge must be shared by an even number of triangles
+    // of each operand (0 or 2, or more where an operand self-intersects),
+    // traversed equally often in both directions.  Anything else means
+    // the intersection resolution went wrong (typically on degenerate input).
+    bool operandsAreClosed()
+    {
+        bool ok = true;
+        ecache.for_each([&](uint i, uint j, EGraphEntry<BoolEdata> &entry) {
+            if(!ok) return;
+            int count[2] = {0, 0};
+            int orient[2] = {0, 0};
+            for(uint tid : entry.tids) {
+                const Tri &tri = mesh->tris[tid];
+                int o = boolData(tid) & 1;
+                count[o]++;
+                for(uint k=0; k<3; k++) {
+                    if(tri.v[k] == i && tri.v[(k+1)%3] == j) orient[o]++;
+                    if(tri.v[k] == j && tri.v[(k+1)%3] == i) orient[o]--;
+                }
+            }
+            for(int o=0; o<2; o++)
+                if((count[o] % 2) != 0 || orient[o] != 0)
+                    ok = false;
+        });
+        return ok;
+    }
+    
     inline void for_ecache(
         std::function<void(uint i, uint j,
                            bool isisct,
@@ -170,9 +198,42 @@ void Mesh<VertData,TriData>::BoolProblem::doSetup(
     });
     
     mesh->disjointUnion(rhs);
-    mesh->resolveIntersections();
     
-    populateECache();
+    // Intersection resolution can fail on (near-)degenerate input, e.g. when
+    // the inexact construction of intersection points confuses the
+    // triangulator.  Restore the input and retry with larger perturbations.
+    {
+        const int MAX_LEVEL = 4;
+        RawMesh<VertData,TriData> backup = mesh->raw();
+        // only validate the result if the inputs were valid to begin with
+        populateECache();
+        bool validate = operandsAreClosed();
+        if(!validate)
+            CORK_ERROR("Boolean operand is not a closed, consistently "
+                       "oriented surface; the result may be wrong.");
+        for(int level = 0; ; level++) {
+            Quantization::PERTURB_LEVEL = level;
+            try {
+                mesh->resolveIntersections();
+                populateECache();
+                if(validate && !operandsAreClosed())
+                    throw CorkRobustnessError(
+                        "intersection resolution produced a non-closed "
+                        "surface");
+                break;
+            } catch(CorkRobustnessError &e) {
+                if(std::getenv("CORK_VERBOSE"))
+                    std::cerr << "cork: retrying (" << e.what() << ")"
+                              << std::endl;
+                if(level >= MAX_LEVEL) {
+                    Quantization::PERTURB_LEVEL = 0;
+                    throw;
+                }
+                *mesh = Mesh(backup);
+            }
+        }
+        Quantization::PERTURB_LEVEL = 0;
+    }
     
     // form connected components;
     // we get one component for each connected component in one

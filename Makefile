@@ -35,8 +35,14 @@ PLATFORM := $(shell uname)
 # | Programs |
 # +----------+
 CPP11_FLAGS := -std=c++11
-CC  := clang
-CXX := clang++
+CC  ?= gcc
+CXX ?= g++
+ifeq ($(origin CC),default)
+  CC := gcc
+endif
+ifeq ($(origin CXX),default)
+  CXX := g++
+endif
 ifeq ($(PLATFORM),Darwin) # on mac
     CPP11_FLAGS := $(CPP11_FLAGS) -stdlib=libc++ -Wno-c++11-extensions
 endif
@@ -68,12 +74,16 @@ CCDFLAGS  := -Wall $(INC) $(CONFIG) -ggdb
 CXXDFLAGS := $(CCDFLAGS)
 
 # Place the location of GMP libraries here
-GMPLD     := -L$(GMP_LIB_DIR) -lgmpxx -lgmp
+ifdef GMP_STATIC
+  GMPLD   := $(GMP_LIB_DIR)/libgmpxx.a $(GMP_LIB_DIR)/libgmp.a
+else
+  GMPLD   := -L$(GMP_LIB_DIR) -lgmpxx -lgmp
+endif
 # static version...
 #GMPLD     := $(GMP_LIB_DIR)/libgmpxx.a $(GMP_LIB_DIR)/libgmp.a
 
-LINK         := $(CXXFLAGS) $(GMPLD)
-LINKD        := $(CXXDFLAGS) $(GMPLD)
+LINK         := $(CXXFLAGS)
+LINKD        := $(CXXDFLAGS)
 ifeq ($(PLATFORM),Darwin)
   LINK  := $(LINK) -Wl,-no_pie
   LINKD := $(LINK) -Wl,-no_pie
@@ -181,11 +191,11 @@ lib/lib$(LIB_TARGET_NAME)debug.a: $(DEBUG)
 
 bin/cork: $(MAIN_OBJ)
 	@echo "Linking cork command line tool"
-	@$(CXX) -o bin/cork $(MAIN_OBJ) $(LINK)
+	@$(CXX) -o bin/cork $(MAIN_OBJ) $(LINK) $(GMPLD)
 
 bin/off2obj: obj/off2obj.o
 	@echo "Linking off2obj"
-	@$(CXX) -o bin/off2obj obj/off2obj.o $(LINK)
+	@$(CXX) -o bin/off2obj obj/off2obj.o $(LINK) $(GMPLD)
 
 # +------------------------------+
 # | Specialized File Build Rules |
@@ -196,6 +206,7 @@ obj/isct/triangle.o: src/isct/triangle.c
 	@$(CC) -O2 -DNO_TIMER \
                -DREDUCED \
                -DCDT_ONLY -DTRILIBRARY \
+               -DCORK_TRIEXIT_HOOK -fexceptions \
                -Wall -DANSI_DECLARATORS \
                -o obj/isct/triangle.o -c src/isct/triangle.c
 
@@ -231,6 +242,15 @@ include/%.h: src/%.h
 include/%.tpp: src/%.tpp
 	@echo "updating $@"
 	@cp $< $@
+
+# +------------+
+# | test rule  |
+# +------------+
+# needs python3 with numpy, scipy and trimesh
+test: bin/cork
+	python3 tests/run_tests.py
+
+.PHONY: all debug includes clean test
 
 # +---------------+
 # | cleaning rule |
